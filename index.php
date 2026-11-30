@@ -5275,6 +5275,15 @@ function renderEnergy() {
     sectionTitle.textContent = "ENERGY";
     grid.classList.remove("hvac-view");
 
+    /*
+     * Energy data availability notice — only CT and pumps have kWh data.
+     * This notice sits below the title and above the filter bar.
+     */
+    const availabilityNote = document.createElement("div");
+    availabilityNote.className = "energy-availability-note";
+    availabilityNote.textContent = "Energy data is available for Cooling Towers (CT) and pumps (CCP, CHWP) only. Chiller, AHU and Exhaust Fan energy is not available.";
+    sectionTitle.insertAdjacentElement("afterend", availabilityNote);
+
     if (!data || !Array.isArray(data.days)) {
         unitCount.textContent = "0 days";
         const fallbackBar = buildFilterBar([
@@ -11897,6 +11906,7 @@ function buildMainDesktopDashboard(d) {
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-left:2px"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
             </span>
         </div>
+        <div class="energy-avail-note">Energy data is available for Cooling Towers (CT) and pumps (CCP, CHWP) only. Chiller, AHU and Exhaust Fan energy is not available.</div>
         <div class="energy-top">
             <div>
                 <div class="energy-val"><b>${reportKwhVal}</b> <span class="energy-unit">kWh</span></div>
@@ -12387,6 +12397,13 @@ function buildMainMobileDashboard(d) {
     sysWrap.appendChild(sysGrid);
     wrap.appendChild(sysWrap);
 
+    // Short energy availability note (CT and pumps only).
+    const energyNote = document.createElement("div");
+    energyNote.className = "mob-energy-scope-note";
+    energyNote.style.cssText = "margin:8px 16px 0;font-size:11px;color:#8b98a8;";
+    energyNote.textContent = "Energy: CT and pumps only";
+    wrap.appendChild(energyNote);
+
     // 6. DAILY ENERGY (7 DAYS) Section
     const enWrap = document.createElement("div");
     enWrap.className = "mob-section";
@@ -12484,6 +12501,7 @@ function buildMainMobileDashboard(d) {
             <div>
                 <div class="mob-energy-val"><b>${reportKwhVal}</b> <span class="mob-energy-unit">kWh</span></div>
                 <div class="mob-energy-sub">${reportDayLabel}${reportDateLabel ? ' &middot; ' + reportDateLabel : ''}</div>
+                <div class="mob-energy-note" style="margin-top:4px;font-size:11px;color:#8b98a8;">Energy: CT and pumps only (CHW P, CCP)</div>
             </div>
             ${pctHtml}
         </div>
