@@ -2453,6 +2453,22 @@ html:has(.alarm-page) .alarm-page {
     color: #999;
 }
 
+/* Energy availability notice — sits below header+filters, above grid.
+   Block-level element, muted text, no fixed width so it wraps. */
+.energy-availability-note {
+    margin: 4px 20px 8px;
+    font-size: 12px;
+    color: #8b98a8;
+    line-height: 1.3;
+    word-wrap: break-word;
+}
+
+.energy-avail-note {
+    margin-top: 4px;
+    font-size: 11px;
+    color: #8b98a8;
+}
+
 /* ---------- Table ---------- */
 
 .history-table-wrap {

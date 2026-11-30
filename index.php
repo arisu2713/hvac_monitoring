@@ -5277,12 +5277,15 @@ function renderEnergy() {
 
     /*
      * Energy data availability notice — only CT and pumps have kWh data.
-     * This notice sits below the title and above the filter bar.
+     * This notice sits below the page header (section-header + page-filters)
+     * and above the history-page content, NOT inside the flex header row.
      */
+    const oldNotice = document.querySelector(".energy-availability-note");
+    if (oldNotice) oldNotice.remove();
     const availabilityNote = document.createElement("div");
     availabilityNote.className = "energy-availability-note";
-    availabilityNote.textContent = "Energy data is available for Cooling Towers (CT) and pumps (CCP, CHWP) only. Chiller, AHU and Exhaust Fan energy is not available.";
-    sectionTitle.insertAdjacentElement("afterend", availabilityNote);
+    availabilityNote.textContent = "Energy data: CT and pumps (CCP, CHWP) only.";
+    pageFilters.insertAdjacentElement("afterend", availabilityNote);
 
     if (!data || !Array.isArray(data.days)) {
         unitCount.textContent = "0 days";
@@ -11906,7 +11909,7 @@ function buildMainDesktopDashboard(d) {
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle;margin-left:2px"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg>
             </span>
         </div>
-        <div class="energy-avail-note">Energy data is available for Cooling Towers (CT) and pumps (CCP, CHWP) only. Chiller, AHU and Exhaust Fan energy is not available.</div>
+        <div class="energy-avail-note">Energy data: CT and pumps (CCP, CHWP) only.</div>
         <div class="energy-top">
             <div>
                 <div class="energy-val"><b>${reportKwhVal}</b> <span class="energy-unit">kWh</span></div>
@@ -12501,7 +12504,7 @@ function buildMainMobileDashboard(d) {
             <div>
                 <div class="mob-energy-val"><b>${reportKwhVal}</b> <span class="mob-energy-unit">kWh</span></div>
                 <div class="mob-energy-sub">${reportDayLabel}${reportDateLabel ? ' &middot; ' + reportDateLabel : ''}</div>
-                <div class="mob-energy-note" style="margin-top:4px;font-size:11px;color:#8b98a8;">Energy: CT and pumps only (CHW P, CCP)</div>
+                <div class="mob-energy-note" style="margin-top:4px;font-size:11px;color:#8b98a8;">Energy: CT and pumps only (CHWP, CCP)</div>
             </div>
             ${pctHtml}
         </div>

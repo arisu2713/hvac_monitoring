@@ -1844,6 +1844,72 @@ async function runStatesSuite() {
                 details: s9cCheck
             });
 
+            // State 10: Energy availability notice — exactly one per location, correct text, outside header row, not in CSV export.
+            const s10Check = await page.evaluate((isMobile) => {
+                // 1) Energy page: exactly one page-level notice with the short text.
+                currentEquipment = "ENERGY";
+                renderEnergy();
+                const energyPageNotices = document.querySelectorAll(".energy-availability-note");
+                const energyPageNoticeText = energyPageNotices.length
+                    ? energyPageNotices[0].textContent.trim() : null;
+
+                // 2) Main Dashboard energy card(s).
+                currentEquipment = "MAIN";
+                renderMainDashboard();
+                let energyCardNoticeText = null;
+                let mobSystemNoteText = null;
+                let mobEnergyCardNoteText = null;
+                if (isMobile) {
+                    const el = document.querySelector(".mob-energy-note");
+                    energyCardNoticeText = el ? el.textContent.trim() : null;
+                    const sysNote = document.querySelector(".mob-energy-scope-note");
+                    mobSystemNoteText = sysNote ? sysNote.textContent.trim() : null;
+                    mobEnergyCardNoteText = energyCardNoticeText;
+                } else {
+                    const el = document.querySelector(".energy-avail-note");
+                    energyCardNoticeText = el ? el.textContent.trim() : null;
+                }
+
+                // 3) Notice must NOT live inside the .section-header flex row.
+                let noticeInsideHeaderRow = false;
+                const sectionHeader = document.querySelector(".section-header");
+                if (sectionHeader) {
+                    Array.from(sectionHeader.children).forEach(child => {
+                        if (child.classList && child.classList.contains("energy-availability-note")) noticeInsideHeaderRow = true;
+                    });
+                }
+
+                // 4) Notice text must not appear in export controls.
+                let noticeInExport = false;
+                document.querySelectorAll('[onclick*="export"], .export-btn, [class*="export"]').forEach(btn => {
+                    if (btn.textContent && btn.textContent.includes("CT and pumps")) noticeInExport = true;
+                });
+
+                return {
+                    energyPageNoticeCount: energyPageNotices.length,
+                    energyPageNoticeText,
+                    energyCardNoticeText,
+                    mobSystemNoteText,
+                    mobEnergyCardNoteText,
+                    noticeInsideHeaderRow,
+                    noticeInExport
+                };
+            }, vp.name === 'mobile');
+
+            results.push({
+                name: `State 10 (${vp.name}): Energy availability notice — exactly one per location, correct text, outside header row, not in CSV export`,
+                pass: s10Check.energyPageNoticeCount === 1
+                    && s10Check.energyPageNoticeText === "Energy data: CT and pumps (CCP, CHWP) only."
+                    && (vp.name === 'mobile'
+                        ? (s10Check.energyCardNoticeText === "Energy: CT and pumps only (CHWP, CCP)"
+                            && s10Check.mobSystemNoteText === "Energy: CT and pumps only"
+                            && s10Check.mobEnergyCardNoteText === "Energy: CT and pumps only (CHWP, CCP)")
+                        : (s10Check.energyCardNoticeText === "Energy data: CT and pumps (CCP, CHWP) only."))
+                    && !s10Check.noticeInsideHeaderRow
+                    && !s10Check.noticeInExport,
+                details: s10Check
+            });
+
             await context.close();
         }
 
