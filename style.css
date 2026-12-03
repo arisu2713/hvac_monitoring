@@ -5667,6 +5667,23 @@ html:has(.alarm-page) .alarm-page {
     overflow: hidden !important;
     text-overflow: ellipsis !important;
 }
+/*
+ * CCP/CHWP average line plus its "N of M running pumps reporting" note.
+ * The base .scard-sub is a single ellipsised line; this modifier lets the
+ * note drop to its own smaller line without adding a new card component.
+ */
+.scard-sub.has-note {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    line-height: 1.35 !important;
+}
+.scard-sub-note {
+    display: block !important;
+    margin-top: 1px !important;
+    font-size: 10px !important;
+    color: #6f7c88 !important;
+}
 .bar-wrap {
     height: 5px !important;
     border-radius: 3px !important;

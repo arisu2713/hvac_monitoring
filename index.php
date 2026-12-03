@@ -238,6 +238,77 @@ const STATS_VISIBILITY_REFRESH_MIN_MS = 10 * 60 * 1000; // 10 min threshold for 
 
 const BACKOFF_STEPS = [30000, 60000, 120000];
 
+/*
+ * Sanity ceiling for a pump VSD frequency, in Hz.
+ *
+ * One constant, used by both the Main Dashboard average and the CCP/CHWP tab
+ * markers. The user may lower this (e.g. 50) without touching either place.
+ * Values above it are displayed as-is in the tab but are excluded from the
+ * Main Dashboard averages.
+ */
+const FREQ_SANITY_MAX_HZ = 60;
+
+/*
+ * Mean frequency/current for one pump category (CCP or CHWP).
+ *
+ * Only RUN pumps with BOTH readings present and a sane, positive frequency
+ * participate. A pump whose frequency is above FREQ_SANITY_MAX_HZ is excluded
+ * from BOTH means, as is a RUN pump whose frequency and current are both 0
+ * (RUN but no VSD data). When nothing qualifies, avgHz/avgA stay null so the
+ * caller can render "—" instead of a fabricated 0.0.
+ */
+function pumpAverageStats(units) {
+    let sumHz = 0;
+    let sumA = 0;
+    let validCount = 0;
+    let runningCount = 0;
+
+    (Array.isArray(units) ? units : []).forEach(unit => {
+        if (hvacScNum(unit.run) !== 1) {
+            return;
+        }
+
+        runningCount++;
+
+        const freq = hvacScNum(unit.frequency);
+        const curr = hvacScNum(unit.current);
+
+        // RUN but no VSD data: both readings are exactly zero.
+        if (freq === 0 && curr === 0) {
+            return;
+        }
+
+        // Missing reading, stopped VSD, or an out-of-sanity frequency keeps
+        // this unit out of BOTH means (frequency and current).
+        if (freq === null || curr === null || freq <= 0 || freq > FREQ_SANITY_MAX_HZ) {
+            return;
+        }
+
+        sumHz += freq;
+        sumA += curr;
+        validCount++;
+    });
+
+    return {
+        avgHz: validCount > 0 ? (sumHz / validCount).toFixed(1) : null,
+        avgA: validCount > 0 ? (sumA / validCount).toFixed(1) : null,
+        validCount,
+        runningCount
+    };
+}
+
+/*
+ * Small explanatory line under the Main Dashboard pump average. Counts are
+ * derived from the same stats object that produced the means, never typed in.
+ */
+function pumpAverageNote(stats) {
+    if (!stats || stats.runningCount <= 0) {
+        return "";
+    }
+
+    return "(" + stats.validCount + " of " + stats.runningCount + " running pumps reporting)";
+}
+
 const refreshState = {
     ACTIVITY_LOG: {
         timerId: null,
@@ -11640,16 +11711,27 @@ function buildMainDesktopDashboard(d) {
     const ccpGPct = (ccpLoaded && d.ccpCount > 0) ? Math.round((ccpNorm / d.ccpCount) * 100) : 0;
     const ccpYPct = (ccpLoaded && d.ccpCount > 0) ? Math.round((ccpWarn / d.ccpCount) * 100) : 0;
     const ccpRPct = (ccpLoaded && d.ccpCount > 0) ? Math.round((ccpCrit / d.ccpCount) * 100) : 0;
-    const ccpSub = (ccpLoaded && d.ccpAvgHz != null && d.ccpAvgA != null)
-        ? `Avg ${d.ccpAvgHz} Hz · current ${d.ccpAvgA} A`
-        : (ccpLoaded && d.ccpAvgHz != null ? `Avg ${d.ccpAvgHz} Hz` : (ccpLoaded && d.ccpAvgA != null ? `Avg current ${d.ccpAvgA} A` : "-"));
+    /*
+     * Main Dashboard average line. It is computed from RUN pumps with usable
+     * VSD readings only; when none qualify, "—" is shown for both values
+     * instead of 0.0. The note is a separate small line so the counts remain
+     * readable on the narrow desktop cards.
+     */
+    const ccpSub = ccpLoaded
+        ? (d.ccpAvgHz != null && d.ccpAvgA != null
+            ? `Avg ${d.ccpAvgHz} Hz · current ${d.ccpAvgA} A`
+            : `Avg — Hz · current — A`)
+        : "-";
+    const ccpNote = (ccpLoaded && d.ccpAvgNote)
+        ? `<span class="scard-sub-note">${d.ccpAvgNote}</span>`
+        : "";
     ccpCard.innerHTML = `
         <div class="scard-head">
             <span class="scard-name">Condenser pump (CCP)</span>
             <span class="scard-badge">${ccpLoaded ? ccpTotal + ' pumps' : '-'}</span>
         </div>
         <div class="scard-num">${ccpOn} <span class="scard-total">/ ${ccpTotal}</span></div>
-        <div class="scard-sub">${ccpSub}</div>
+        <div class="scard-sub${ccpNote ? ' has-note' : ''}">${ccpSub}${ccpNote}</div>
         <div class="bar-wrap">
             <div class="bar-g" style="width:${ccpGPct}%"></div>
             <div class="bar-y" style="width:${ccpYPct}%"></div>
@@ -11734,16 +11816,26 @@ function buildMainDesktopDashboard(d) {
     const chwpGPct = (chwpLoaded && d.chwpCount > 0) ? Math.round((chwpNorm / d.chwpCount) * 100) : 0;
     const chwpYPct = (chwpLoaded && d.chwpCount > 0) ? Math.round((chwpWarn / d.chwpCount) * 100) : 0;
     const chwpRPct = (chwpLoaded && d.chwpCount > 0) ? Math.round((chwpCrit / d.chwpCount) * 100) : 0;
-    const chwpSub = (chwpLoaded && d.chwpAvgHz != null && d.chwpAvgA != null)
-        ? `Avg ${d.chwpAvgHz} Hz · current ${d.chwpAvgA} A`
-        : (chwpLoaded && d.chwpAvgHz != null ? `Avg ${d.chwpAvgHz} Hz` : (chwpLoaded && d.chwpAvgA != null ? `Avg current ${d.chwpAvgA} A` : "-"));
+    /*
+     * CHWP uses the same RUN-only, sanity-filtered stats as CCP. Four CHWP
+     * units can be RUN while their VSD points all read 0; those are excluded
+     * from both means and the note says how many actually reported.
+     */
+    const chwpSub = chwpLoaded
+        ? (d.chwpAvgHz != null && d.chwpAvgA != null
+            ? `Avg ${d.chwpAvgHz} Hz · current ${d.chwpAvgA} A`
+            : `Avg — Hz · current — A`)
+        : "-";
+    const chwpNote = (chwpLoaded && d.chwpAvgNote)
+        ? `<span class="scard-sub-note">${d.chwpAvgNote}</span>`
+        : "";
     chwpCard.innerHTML = `
         <div class="scard-head">
             <span class="scard-name">Chilled water pump (CHWP)</span>
             <span class="scard-badge">${chwpLoaded ? chwpTotal + ' pumps' : '-'}</span>
         </div>
         <div class="scard-num">${chwpOn} <span class="scard-total">/ ${chwpTotal}</span></div>
-        <div class="scard-sub">${chwpSub}</div>
+        <div class="scard-sub${chwpNote ? ' has-note' : ''}">${chwpSub}${chwpNote}</div>
         <div class="bar-wrap">
             <div class="bar-g" style="width:${chwpGPct}%"></div>
             <div class="bar-y" style="width:${chwpYPct}%"></div>
@@ -13040,21 +13132,21 @@ function renderMainDashboard() {
     const chwpCrit = chwpAlarms.filter(a => a.event_class === 'ALARM').length;
     const chwpWarn = chwpAlarms.filter(a => a.event_class === 'WARNING').length;
 
-    let ccpSumHz = 0, ccpCountHz = 0, ccpSumA = 0, ccpCountA = 0;
-    (allData.CCP || []).forEach(u => {
-        if (u.frequency != null && !isNaN(u.frequency)) { ccpSumHz += Number(u.frequency); ccpCountHz++; }
-        if (u.current != null && !isNaN(u.current)) { ccpSumA += Number(u.current); ccpCountA++; }
-    });
-    const ccpAvgHz = ccpCountHz > 0 ? (ccpSumHz / ccpCountHz).toFixed(1) : null;
-    const ccpAvgA = ccpCountA > 0 ? (ccpSumA / ccpCountA).toFixed(1) : null;
+    /*
+     * Main Dashboard pump averages. Both values come from the same RUN-only,
+     * sanity-filtered set: an out-of-range frequency removes the pump from the
+     * Hz mean AND the current mean. With no qualifying pump the values are
+     * null, so the card shows "—" rather than 0.0.
+     */
+    const ccpStats = pumpAverageStats(allData.CCP);
+    const ccpAvgHz = ccpStats.avgHz;
+    const ccpAvgA = ccpStats.avgA;
+    const ccpAvgNote = pumpAverageNote(ccpStats);
 
-    let chwpSumHz = 0, chwpCountHz = 0, chwpSumA = 0, chwpCountA = 0;
-    (allData.CHWP || []).forEach(u => {
-        if (u.frequency != null && !isNaN(u.frequency)) { chwpSumHz += Number(u.frequency); chwpCountHz++; }
-        if (u.current != null && !isNaN(u.current)) { chwpSumA += Number(u.current); chwpCountA++; }
-    });
-    const chwpAvgHz = chwpCountHz > 0 ? (chwpSumHz / chwpCountHz).toFixed(1) : null;
-    const chwpAvgA = chwpCountA > 0 ? (chwpSumA / chwpCountA).toFixed(1) : null;
+    const chwpStats = pumpAverageStats(allData.CHWP);
+    const chwpAvgHz = chwpStats.avgHz;
+    const chwpAvgA = chwpStats.avgA;
+    const chwpAvgNote = pumpAverageNote(chwpStats);
 
     const page = buildMainDesktopDashboard({
         sourceStatus: src,
@@ -13085,11 +13177,13 @@ function renderMainDashboard() {
         ccpWarn,
         ccpAvgHz,
         ccpAvgA,
+        ccpAvgNote,
         chwpCount: (allData.CHWP || []).length,
         chwpCrit,
         chwpWarn,
         chwpAvgHz,
         chwpAvgA,
+        chwpAvgNote,
         rooms,
         roomTotalWarn,
         roomRhWarn,
