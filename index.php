@@ -906,12 +906,7 @@ function hvacScUnitCard(entry) {
     chips.className = "hsc-chips";
 
     hvacScMetrics(kind, unit).forEach(m => chips.appendChild(
-        hvacScValueChip(
-            m,
-            hvacScNum(m.value) === null
-                ? "n"
-                : (hvacScIsViolation(m) ? "is-bad" : "")
-        )
+        hvacScValueChip(m, hvacScMetricState(m))
     ));
 
     card.appendChild(chips);
@@ -8765,6 +8760,39 @@ function hvacScNum(value) {
 }
 
 /*
+ * Pumps are the compact units WITHOUT the CT-only return_temp key. Cooling
+ * tower cells keep their own rule: a genuine 0 there is not "no VSD data".
+ */
+function hvacScIsPump(unit) {
+    return !!unit && !Object.prototype.hasOwnProperty.call(unit, "return_temp");
+}
+
+/*
+ * A RUN pump whose frequency, current and drive temperature are all exactly 0
+ * is reporting no usable VSD data. The tab renders "—" with a tooltip; it never
+ * turns the absence into a measured 0.0.
+ */
+function hvacScPumpRunWithoutVsd(unit) {
+    return hvacScNum(unit.run) === 1 &&
+        hvacScNum(unit.frequency) === 0 &&
+        hvacScNum(unit.current) === 0 &&
+        hvacScNum(unit.drive_temperature) === 0;
+}
+
+/*
+ * Display-only frequency sanity check.
+ *
+ * Deliberately NOT part of hvacScViolations(): adding it there would move the
+ * unit into the WARNING band and change the KPI buckets. The tab shows this as
+ * a marker on the Freq chip while the unit's health band stays as it was.
+ */
+function hvacScFreqOutOfSanity(unit) {
+    const n = hvacScNum(unit.frequency);
+
+    return n !== null && n > FREQ_SANITY_MAX_HZ;
+}
+
+/*
  * The metrics shown per unit, with exactly the bounds the existing cards
  * already use — no new comparison rule is introduced here. Chiller EL/CE
  * carry the API's evap_leaving_temp_max / cond_entering_temp_max; CCP/CHWP/CT
@@ -8784,11 +8812,29 @@ function hvacScMetrics(kind, unit) {
         ];
     }
 
+    /*
+     * Pump-specific display flags. `sanityBad` marks the Freq chip only;
+     * `missing` replaces 0.0 with "—" for a RUN pump whose VSD points are all
+     * zero. Neither flag feeds the health band or the KPI counts.
+     */
+    const pumpUnit = kind === "compact" && hvacScIsPump(unit);
+    const pumpWithoutVsd = pumpUnit && hvacScPumpRunWithoutVsd(unit);
+    const freqSanityBad = pumpUnit && hvacScFreqOutOfSanity(unit);
+
     const metrics = [
-        { label: "Freq",    value: unit.frequency,         suffix: " Hz" },
+        { label: "Freq",    value: unit.frequency,         suffix: " Hz", sanityBad: freqSanityBad },
         { label: "Curr",    value: unit.current,           suffix: " A", min: unit.current_min, max: unit.current_max },
         { label: "Drv Tmp", value: unit.drive_temperature, suffix: " °C" }
     ];
+
+    if (pumpWithoutVsd) {
+        metrics.forEach(metric => {
+            if (metric.label === "Freq" || metric.label === "Curr" || metric.label === "Drv Tmp") {
+                metric.missing = true;
+                metric.missingTitle = "RUN but no VSD data";
+            }
+        });
+    }
 
     /*
      * return_temp is a CT-only reading: the API fills it from the cell's own
@@ -8823,7 +8869,38 @@ function hvacScFormat(value, suffix) {
 
 /* Is this one metric outside its own configured bound? */
 function hvacScIsViolation(metric) {
+    /*
+     * A "RUN but no VSD data" metric is deliberately absent, not out of range.
+     * Keeping it out of this check is what leaves the unit's band and the KPI
+     * buckets untouched by the Stage-2 display marker.
+     */
+    if (metric && metric.missing === true) {
+        return false;
+    }
+
     return isOutOfRange(metric.value, metric.min, metric.max);
+}
+
+/*
+ * Display-only state for one metric chip.
+ *
+ * - "n"      : no reading / RUN but no VSD data (dashed chip, never 0.0)
+ * - "is-bad" : outside its configured bound OR above the frequency sanity max
+ * - ""       : ordinary reading
+ *
+ * The `sanityBad` flag is checked here only; hvacScViolations() still uses
+ * hvacScIsViolation() and therefore does not move the unit to WARNING.
+ */
+function hvacScMetricState(metric) {
+    if (!metric || metric.missing === true || hvacScNum(metric.value) === null) {
+        return "n";
+    }
+
+    if (metric.sanityBad === true || isOutOfRange(metric.value, metric.min, metric.max)) {
+        return "is-bad";
+    }
+
+    return "";
 }
 
 /* Metrics currently outside their own configured bound. Empty when none are. */
@@ -9044,20 +9121,42 @@ function hvacScValueChip(metric, state) {
     chip.appendChild(small);
 
     const val = document.createElement("b");
-    val.textContent = hvacScFormat(metric.value, metric.suffix);
+    /*
+     * A RUN pump with no VSD data is shown as an em dash with a tooltip, not
+     * as a measured 0.0. Ordinary missing values keep the existing "--".
+     */
+    if (metric.missing === true) {
+        val.textContent = "—";
+        chip.title = metric.missingTitle || "No data";
+    } else {
+        val.textContent = hvacScFormat(metric.value, metric.suffix);
+    }
     chip.appendChild(val);
 
     if (state === "is-bad") {
         const n = hvacScNum(metric.value);
         const mx = hvacScNum(metric.max);
         const mn = hvacScNum(metric.min);
-        const lim = (mx !== null && n > mx) ? "max " + mx
-                  : (mn !== null && n < mn) ? "min " + mn : "";
 
-        if (lim) {
+        /*
+         * The frequency sanity marker is display-only: the value stays as-is
+         * (450.0), gets the existing bad chip colour, and says OUT OF RANGE.
+         * It does not pass through hvacScViolations(), so no KPI changes.
+         */
+        if (metric.sanityBad === true) {
             const em = document.createElement("em");
-            em.textContent = lim;
+            em.textContent = "OUT OF RANGE";
             chip.appendChild(em);
+            chip.title = "Frequency above " + FREQ_SANITY_MAX_HZ + " Hz";
+        } else {
+            const lim = (mx !== null && n > mx) ? "max " + mx
+                      : (mn !== null && n < mn) ? "min " + mn : "";
+
+            if (lim) {
+                const em = document.createElement("em");
+                em.textContent = lim;
+                chip.appendChild(em);
+            }
         }
     }
 
@@ -9143,7 +9242,7 @@ function hvacScIssueCard(entry, pageKey = "HVAC_SC") {
         chips.appendChild(none);
     } else {
         shown.forEach(m => chips.appendChild(
-            hvacScValueChip(m, isOutOfRange(m.value, m.min, m.max) ? "is-bad" : "")
+            hvacScValueChip(m, hvacScMetricState(m))
         ));
     }
 
@@ -9163,12 +9262,7 @@ function hvacScIssueCard(entry, pageKey = "HVAC_SC") {
         all.dataset.n = metrics.length;
 
         metrics.forEach(m => all.appendChild(
-            hvacScValueChip(
-                m,
-                hvacScNum(m.value) === null
-                    ? "n"
-                    : (isOutOfRange(m.value, m.min, m.max) ? "is-bad" : "")
-            )
+            hvacScValueChip(m, hvacScMetricState(m))
         ));
 
         card.appendChild(all);
@@ -9231,12 +9325,7 @@ function hvacScNormalRow(entry) {
     chips.dataset.n = metrics.length;
 
     metrics.forEach(m => chips.appendChild(
-        hvacScValueChip(
-            m,
-            hvacScNum(m.value) === null
-                ? "n"
-                : (isOutOfRange(m.value, m.min, m.max) ? "is-bad" : "")
-        )
+        hvacScValueChip(m, hvacScMetricState(m))
     ));
 
     row.appendChild(chips);
